@@ -265,6 +265,7 @@
         <button class="nav-item admin-only" data-page="pegawai"><span class="nav-icon">♙</span>Data Pegawai</button>
         <button class="nav-item" data-page="profil"><span class="nav-icon">◎</span>Profil Saya</button>
         <button class="nav-item admin-only" data-page="akun"><span class="nav-icon">⚿</span>Manajemen Akun</button>
+        <button class="nav-item admin-only" data-page="koreksi"><span class="nav-icon">✓</span>Pengajuan Koreksi Data</button>
         <button class="nav-item" data-page="arsip"><span class="nav-icon">▤</span>Arsip Digital</button>
       </nav>
       <div class="nav-label super-admin-only">PENGELOLAAN SISTEM</div>
@@ -458,11 +459,11 @@
   }
   function navigate(page){
     if(state.user?.forcePasswordChange && page!=='wajib-password'){renderForcedPasswordChange();return;}
-    if(['pegawai','akun'].includes(page)&&!isAdmin()){toast('Anda tidak memiliki akses ke menu tersebut.','error');page='dashboard';}
+    if(['pegawai','akun','koreksi'].includes(page)&&!isAdmin()){toast('Anda tidak memiliki akses ke menu tersebut.','error');page='dashboard';}
     if(page==='pengaturan'&&!isSuperAdmin()){toast('Pengaturan Sistem hanya dapat diakses SUPER_ADMIN.','error');page='dashboard';}
     state.page=page;
     document.querySelectorAll('.nav-item[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
-    const titles={dashboard:'Dashboard',pegawai:'Data Pegawai',profil:'Profil Saya',akun:'Manajemen Akun',arsip:'Arsip Digital',pengaturan:'Pengaturan Sistem'};
+    const titles={dashboard:'Dashboard',pegawai:'Data Pegawai',profil:'Profil Saya',akun:'Manajemen Akun',koreksi:'Pengajuan Koreksi Data',arsip:'Arsip Digital',pengaturan:'Pengaturan Sistem'};
     $('pageHeading').textContent=titles[page]||'SIDAKEP';
     $('sidebar').classList.remove('open');$('mobileScrim').classList.remove('show');document.body.classList.remove('sidebar-open');
     renderPage();
@@ -485,6 +486,7 @@
       return;
     }
     if(state.page==='akun'){host.innerHTML='<div class="empty">Memuat akun...</div>';try{await loadAccounts();renderAccounts();}catch(err){host.innerHTML=`<section class="panel"><div class="empty" style="padding:28px 12px">Gagal memuat daftar akun: ${esc(err.message)}</div></section>`;toast('Gagal memuat daftar akun: '+err.message,'error');}return;}
+    if(state.page==='koreksi'){await renderProfileCorrections();return;}
     if(state.page==='profil'){renderProfile();return;}
     if(state.page==='arsip'){await renderArsipModule();return;}
     if(state.page==='pengaturan'){renderPengaturanSistem();return;}
@@ -570,14 +572,129 @@
     $('pageContent').querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.go)));
     if(admin){loadPegawai().then(()=>{if(state.page==='dashboard'){const v=$('pageContent').querySelector('.stat-card .stat-value');if(v)v.textContent=state.pegawai.length;}}).catch(e=>toast(e.message,'error'));}
   }
-  function renderProfile(){
+  async function renderProfileCorrections(){
+    const host=$('pageContent');
+    host.innerHTML=`<div class="welcome"><div><div class="eyebrow">ADMINISTRASI KEPEGAWAIAN</div><h1>Pengajuan Koreksi Data</h1><p>Periksa pengajuan pegawai. Data resmi hanya diperbarui setelah Admin memverifikasi dokumen dan menginput nilai final.</p></div></div>
+      <section class="panel">
+        <div class="toolbar"><div><div class="panel-title">Daftar Pengajuan</div><div class="panel-sub">Pengajuan koreksi identitas dan data kepegawaian</div></div>
+          <div class="field" style="min-width:180px"><label>Status</label><select id="correctionStatusFilter"><option value="MENUNGGU">Menunggu</option><option value="">Semua status</option><option value="DISETUJUI">Disetujui</option><option value="DITOLAK">Ditolak</option></select></div>
+        </div>
+        <div id="correctionList" class="empty">Memuat pengajuan...</div>
+      </section>`;
+    $('correctionStatusFilter').onchange=loadProfileCorrectionList;
+    await loadProfileCorrectionList();
+  }
+  async function loadProfileCorrectionList(){
+    const host=$('correctionList');if(!host)return;
+    host.innerHTML='<div class="empty">Memuat pengajuan...</div>';
+    try{
+      const rows=await call('sidaProfilDaftarPengajuan',state.token,$('correctionStatusFilter').value);
+      const list=Array.isArray(rows)?rows:[];
+      if(!list.length){host.innerHTML='<div class="empty">Belum ada pengajuan pada status ini.</div>';return;}
+      host.innerHTML=`<div class="table-wrap"><table style="min-width:820px"><thead><tr><th>Pegawai</th><th>Data dikoreksi</th><th>Data usulan</th><th>Tanggal pengajuan</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${list.map(r=>`<tr><td><strong>${esc(r.NAMA_LENGKAP||r.ID_PEGAWAI)}</strong><div class="small muted">${esc(r.ID_PEGAWAI)}</div></td><td>${esc(profileCorrectionLabel(r.KOLOM_DATA))}</td><td>${esc(r.DATA_BARU||'—')}</td><td>${esc(r.DIAJUKAN_PADA||'—')}</td><td><span class="status ${r.STATUS==='MENUNGGU'?'lock':r.STATUS==='DITOLAK'?'off':''}">${esc(r.STATUS)}</span></td><td>${r.STATUS==='MENUNGGU'?`<button type="button" class="mini-btn" data-review-correction="${esc(r.ID_PENGAJUAN)}">Periksa</button>`:`<span class="small muted">${esc(r.CATATAN_ADMIN||'Selesai')}</span>`}</td></tr>`).join('')}</tbody></table></div>`;
+      host.querySelectorAll('[data-review-correction]').forEach(b=>b.onclick=()=>openProfileCorrectionReview(list.find(x=>x.ID_PENGAJUAN===b.dataset.reviewCorrection)));
+    }catch(err){host.innerHTML=`<div class="empty" style="color:var(--danger)">Gagal memuat pengajuan: ${esc(err.message)}</div>`;}
+  }
+  function profileCorrectionLabel(field){
+    const labels={NIP:'NIP',NIK:'NIK',NAMA_LENGKAP:'Nama lengkap',TEMPAT_LAHIR:'Tempat lahir',TANGGAL_LAHIR:'Tanggal lahir',JENIS_KELAMIN:'Jenis kelamin',STATUS_KEPEGAWAIAN:'Status kepegawaian',PANGKAT_TERAKHIR:'Pangkat terakhir',GOLONGAN_TERAKHIR:'Golongan terakhir',JABATAN_TERAKHIR:'Jabatan terakhir',PENDIDIKAN_TERAKHIR:'Pendidikan terakhir'};
+    return labels[field]||field||'—';
+  }
+  function openProfileCorrectionReview(r){
+    if(!r)return;
+    const body=`<p class="small muted">Periksa dokumen pendukung pegawai sebelum mengisi nilai final. Nilai usulan pegawai hanya menjadi referensi, bukan nilai yang otomatis disimpan.</p>
+      <div class="form-grid">
+        <div class="field"><label>Nama pegawai</label><input value="${esc(r.NAMA_LENGKAP||r.ID_PEGAWAI)}" disabled></div>
+        <div class="field"><label>Data yang dikoreksi</label><input value="${esc(profileCorrectionLabel(r.KOLOM_DATA))}" disabled></div>
+        <div class="field"><label>Data saat ini</label><input value="${esc(r.DATA_LAMA||'')}" disabled></div>
+        <div class="field"><label>Usulan pegawai</label><input value="${esc(r.DATA_BARU||'')}" disabled></div>
+        <div class="field" style="grid-column:1/-1"><label>Alasan dari pegawai</label><textarea rows="3" disabled>${esc(r.ALASAN||'')}</textarea></div>
+        <div class="field" style="grid-column:1/-1"><label>Nilai final hasil verifikasi Admin (wajib jika disetujui)</label><input id="correctionVerifiedValue" autocomplete="off" placeholder="Admin input ulang sesuai dokumen pendukung"></div>
+        <div class="field" style="grid-column:1/-1"><label>Catatan Admin</label><textarea id="correctionAdminNote" rows="3" maxlength="1000" placeholder="Catatan pemeriksaan atau alasan penolakan"></textarea></div>
+      </div>`;
+    openSimpleModal('Periksa Pengajuan Koreksi',body,null);
+    $('modalHost').querySelector('.modal').insertAdjacentHTML('beforeend','<div class="form-actions"><button type="button" class="btn btn-outline" id="rejectCorrection">Tolak</button><button type="button" class="btn btn-primary" id="approveCorrection">Setujui & Simpan Data</button></div>');
+    $('rejectCorrection').onclick=async()=>{
+      const note=$('correctionAdminNote').value.trim();
+      if(!note){toast('Catatan penolakan wajib diisi.','error');return;}
+      if(!confirm('Tolak pengajuan koreksi ini?'))return;
+      try{loading(true,'Menyimpan keputusan...');await call('sidaProfilPeriksaPengajuan',state.token,r.ID_PENGAJUAN,'DITOLAK','',note);$('modalHost').innerHTML='';toast('Pengajuan ditolak.');await loadProfileCorrectionList();}catch(e){toast(e.message,'error');}finally{loading(false);}
+    };
+    $('approveCorrection').onclick=async()=>{
+      const value=$('correctionVerifiedValue').value.trim();
+      if(!value){toast('Nilai final hasil verifikasi Admin wajib diisi.','error');return;}
+      if(!confirm('Simpan nilai final hasil verifikasi Admin ke DATA_PEGAWAI?'))return;
+      try{loading(true,'Menyimpan data terverifikasi...');await call('sidaProfilPeriksaPengajuan',state.token,r.ID_PENGAJUAN,'DISETUJUI',value,$('correctionAdminNote').value.trim());$('modalHost').innerHTML='';toast('Data pegawai berhasil diperbarui berdasarkan input Admin.');await loadProfileCorrectionList();}catch(e){toast(e.message,'error');}finally{loading(false);}
+    };
+  }
+
+  async function renderProfile(){
     const u=state.user;
-    $('pageContent').innerHTML=`<div class="welcome"><div><div class="eyebrow">AKUN PENGGUNA</div><h1>Profil Saya</h1><p>Kelola foto profil dan keamanan akun.</p></div></div>
-    <section class="panel form-panel"><div style="display:flex;align-items:center;gap:15px;margin-bottom:22px"><div id="profilePhotoPreview" class="avatar" style="width:58px;height:58px;font-size:18px">${initials(u.namaLengkap)}</div><div><div class="panel-title" style="font-size:15px">${esc(u.namaLengkap)}</div><div class="panel-sub">${esc(u.role)}</div></div></div>
-    <div class="form-grid">${profileItem('Nama lengkap',u.namaLengkap)}${profileItem('Username',u.username)}${profileItem('ID Pegawai',u.idPegawai||'Belum ditautkan')}${profileItem('ID Akun',u.idAkun)}${profileItem('Status kepegawaian',u.statusKepegawaian||'—')}${profileItem('Role aplikasi',u.role)}</div>
-    <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div><h3>Foto Profil</h3><p class="small muted">JPG atau PNG, maksimal 1 MB. Foto hanya tampil di avatar kanan atas.</p><form id="photoForm"><div class="field"><label>Pilih foto</label><input id="profilePhotoFile" type="file" accept="image/png,image/jpeg" required></div><button class="btn btn-primary" type="submit">Unggah Foto</button><span id="photoMsg" class="small muted" style="margin-left:10px"></span></form>
-    <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div><h3>Ganti Password</h3><form id="profilePasswordForm" class="form-grid"><div class="field"><label>Password saat ini</label><input id="profileOldPass" type="password" autocomplete="current-password" required></div><div class="field"><label>Password baru (minimal 12 karakter)</label><input id="profileNewPass" type="password" minlength="12" autocomplete="new-password" required></div><div class="field"><label>Ulangi password baru</label><input id="profileConfirmPass" type="password" minlength="12" autocomplete="new-password" required></div><div><button class="btn btn-primary" type="submit">Simpan Password</button><span id="profilePassMsg" class="small muted" style="margin-left:10px"></span></div></form></section>`;
+    $('pageContent').innerHTML=`<div class="welcome"><div><div class="eyebrow">AKUN PENGGUNA</div><h1>Profil Saya</h1><p>Periksa data identitas dan kepegawaian, kelola kontak, ajukan koreksi, serta atur keamanan akun.</p></div></div>
+    <section class="panel form-panel">
+      <div style="display:flex;align-items:center;gap:15px;margin-bottom:22px"><div id="profilePhotoPreview" class="avatar" style="width:58px;height:58px;font-size:18px">${initials(u.namaLengkap)}</div><div><div class="panel-title" style="font-size:15px">${esc(u.namaLengkap)}</div><div class="panel-sub">${esc(u.role)}</div></div></div>
+
+      <h3>Identitas Pribadi</h3>
+      <p class="small muted">Data berikut merupakan data resmi yang tersimpan di database. Pegawai dapat melihatnya, tetapi perubahan dilakukan melalui pengajuan koreksi.</p>
+      <div id="profileIdentityData" class="form-grid"><div class="small muted">Memuat identitas pribadi...</div></div>
+
+      <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div>
+      <h3>Data Kepegawaian</h3>
+      <div id="profileEmploymentData" class="form-grid"><div class="small muted">Memuat data kepegawaian...</div></div>
+
+      <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div>
+      <h3>Kontak dan Alamat</h3><p class="small muted">Email, nomor HP, dan alamat dapat diperbarui sendiri. Jika email berubah, status verifikasi kembali menjadi TIDAK.</p>
+      <form id="profileContactForm" class="form-grid">
+        <div class="field"><label>Email</label><input id="profileEmail" type="email" autocomplete="email"></div>
+        <div class="field"><label>Nomor HP</label><input id="profilePhone" type="tel" autocomplete="tel"></div>
+        <div class="field" style="grid-column:1/-1"><label>Alamat</label><textarea id="profileAddress" rows="3"></textarea></div>
+        <div><button class="btn btn-primary" type="submit">Simpan Kontak</button> <span id="profileContactMsg" class="small muted"></span></div>
+      </form>
+
+      <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div>
+      <h3>Ajukan Koreksi Data Resmi</h3><p class="small muted">Pilih data yang perlu diperbaiki berdasarkan informasi yang tampil di atas. Pengajuan tidak langsung mengubah data resmi; Admin akan memeriksa dan memasukkan data hasil verifikasi.</p>
+      <form id="profileCorrectionForm" class="form-grid">
+        <div class="field"><label>Data yang dikoreksi</label><select id="profileCorrectionField" required>
+          <option value="">Pilih data</option>
+          <option value="NIP">NIP</option><option value="NIK">NIK</option><option value="NAMA_LENGKAP">Nama lengkap</option>
+          <option value="TEMPAT_LAHIR">Tempat lahir</option><option value="TANGGAL_LAHIR">Tanggal lahir</option>
+          <option value="JENIS_KELAMIN">Jenis kelamin</option><option value="STATUS_KEPEGAWAIAN">Status kepegawaian</option>
+          <option value="PANGKAT_TERAKHIR">Pangkat terakhir</option><option value="GOLONGAN_TERAKHIR">Golongan terakhir</option>
+          <option value="JABATAN_TERAKHIR">Jabatan terakhir</option><option value="PENDIDIKAN_TERAKHIR">Pendidikan terakhir</option>
+        </select></div>
+        <div class="field"><label>Data yang benar</label><input id="profileCorrectionValue" required></div>
+        <div class="field" style="grid-column:1/-1"><label>Alasan koreksi</label><textarea id="profileCorrectionReason" rows="3" maxlength="1000" required></textarea></div>
+        <div><button class="btn btn-primary" type="submit">Ajukan Perubahan Data</button> <span id="profileCorrectionMsg" class="small muted"></span></div>
+      </form>
+
+      <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div>
+      <h3>Foto Profil</h3><p class="small muted">JPG atau PNG, maksimal 1 MB. Foto hanya tampil di avatar kanan atas.</p><form id="photoForm"><div class="field"><label>Pilih foto</label><input id="profilePhotoFile" type="file" accept="image/png,image/jpeg" required></div><button class="btn btn-primary" type="submit">Unggah Foto</button><span id="photoMsg" class="small muted" style="margin-left:10px"></span></form>
+      <div class="divider" style="margin:22px 0;border-top:1px solid var(--line)"></div><h3>Ganti Password</h3><form id="profilePasswordForm" class="form-grid"><div class="field"><label>Password saat ini</label><input id="profileOldPass" type="password" autocomplete="current-password" required></div><div class="field"><label>Password baru (minimal 12 karakter)</label><input id="profileNewPass" type="password" minlength="12" autocomplete="new-password" required></div><div class="field"><label>Ulangi password baru</label><input id="profileConfirmPass" type="password" minlength="12" autocomplete="new-password" required></div><div><button class="btn btn-primary" type="submit">Simpan Password</button> <span id="profilePassMsg" class="small muted"></span></div></form>
+    </section>`;
+    try{
+      const p=await call('sidaProfilAmbilData',state.token);
+      $('profileIdentityData').innerHTML=
+        profileItem('Nama lengkap',p.NAMA_LENGKAP)+
+        profileItem('NIK',p.NIK)+
+        profileItem('NIP',p.NIP)+
+        profileItem('Tempat lahir',p.TEMPAT_LAHIR)+
+        profileItem('Tanggal lahir',p.TANGGAL_LAHIR)+
+        profileItem('Jenis kelamin',p.JENIS_KELAMIN);
+      $('profileEmploymentData').innerHTML=
+        profileItem('Status kepegawaian',p.STATUS_KEPEGAWAIAN)+
+        profileItem('Pendidikan terakhir',p.PENDIDIKAN_TERAKHIR)+
+        profileItem('Pangkat terakhir',p.PANGKAT_TERAKHIR)+
+        profileItem('Golongan terakhir',p.GOLONGAN_TERAKHIR)+
+        profileItem('Jabatan terakhir',p.JABATAN_TERAKHIR);
+      $('profileEmail').value=p.EMAIL||'';$('profilePhone').value=p.NO_HP||'';$('profileAddress').value=p.ALAMAT||'';
+      $('profileContactMsg').textContent='Status verifikasi email: '+(p.EMAIL_TERVERIFIKASI||'TIDAK');
+    }catch(err){
+      $('profileIdentityData').innerHTML='<div class="small" style="color:var(--danger)">Gagal memuat data identitas: '+esc(err.message)+'</div>';
+      $('profileEmploymentData').innerHTML='';
+      $('profileContactMsg').textContent='Gagal memuat kontak: '+err.message;
+    }
     call('sidaProfilAmbilFoto',state.token).then(r=>{if(r?.photoDataUrl){$('profilePhotoPreview').style.backgroundImage=`url("${r.photoDataUrl}")`;$('profilePhotoPreview').style.backgroundSize='cover';$('profilePhotoPreview').style.backgroundPosition='center';$('profilePhotoPreview').textContent='';}}).catch(()=>{});
+    $('profileContactForm').addEventListener('submit',async e=>{e.preventDefault();try{loading(true,'Menyimpan kontak...');const r=await call('sidaProfilUpdateKontak',state.token,{EMAIL:$('profileEmail').value,NO_HP:$('profilePhone').value,ALAMAT:$('profileAddress').value});$('profileContactMsg').textContent=r.message||'Kontak tersimpan.';toast('Data kontak berhasil diperbarui.','success');}catch(err){$('profileContactMsg').textContent=err.message;}finally{loading(false);}});
+    $('profileCorrectionForm').addEventListener('submit',async e=>{e.preventDefault();try{loading(true,'Mengirim pengajuan...');const r=await call('sidaProfilAjukanKoreksi',state.token,{kolomData:$('profileCorrectionField').value,dataBaru:$('profileCorrectionValue').value,alasan:$('profileCorrectionReason').value});$('profileCorrectionMsg').textContent=r.message||'Pengajuan dikirim.';$('profileCorrectionForm').reset();toast('Pengajuan koreksi dikirim kepada Admin.','success');}catch(err){$('profileCorrectionMsg').textContent=err.message;}finally{loading(false);}});
     $('photoForm').addEventListener('submit',async e=>{e.preventDefault();const f=$('profilePhotoFile').files[0];if(!f)return;if(!['image/jpeg','image/png'].includes(f.type)){toast('Foto harus JPG atau PNG.','error');return;}if(f.size>1024*1024){toast('Ukuran foto maksimal 1 MB.','error');return;}try{loading(true,'Mengunggah foto profil...');const data=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(rd.result);rd.onerror=reject;rd.readAsDataURL(f);});const r=await call('sidaProfilSimpanFoto',state.token,data,f.name);$('photoMsg').textContent=r.message||'Foto berhasil disimpan.';['topAvatar','sideAvatar'].forEach(id=>{const avatar=$(id);avatar.textContent='';avatar.style.backgroundImage=`url("${r.photoDataUrl}")`;avatar.style.backgroundSize='cover';avatar.style.backgroundPosition='center';});$('profilePhotoPreview').textContent='';$('profilePhotoPreview').style.backgroundImage=`url("${r.photoDataUrl}")`;$('profilePhotoPreview').style.backgroundSize='cover';$('profilePhotoPreview').style.backgroundPosition='center';}catch(err){$('photoMsg').textContent=err.message;}finally{loading(false);}});
     $('profilePasswordForm').addEventListener('submit',async e=>{e.preventDefault();const np=$('profileNewPass').value;if(np!==$('profileConfirmPass').value){$('profilePassMsg').textContent='Konfirmasi password tidak sama.';return;}try{loading(true,'Memperbarui password...');await call('sidaAkunGantiPassword',state.token,$('profileOldPass').value,np);$('profilePassMsg').textContent='Password berhasil diperbarui.';$('profilePasswordForm').reset();toast('Password berhasil diganti.','success');}catch(err){$('profilePassMsg').textContent=err.message;}finally{loading(false);}});
   }
@@ -1037,7 +1154,7 @@
     $('resetPreviewButton').addEventListener('click',async()=>{
       const button=$('resetPreviewButton'),feedback=$('resetPreviewFeedback');
       button.disabled=true;button.textContent='Memeriksa...';feedback.textContent='Memeriksa data aktual...';
-      try{const result=await call('sidaResetLaunchingPratinjauV1',state.token);feedback.textContent=JSON.stringify(result,null,2);toast('Pemeriksaan data selesai.','success');}
+      try{const result=await call('sidaResetLaunchingPratinjauV1');feedback.textContent=JSON.stringify(result,null,2);toast('Pemeriksaan data selesai.','success');}
       catch(err){feedback.textContent='Pemeriksaan gagal: '+(err.message||String(err));toast('Pemeriksaan reset gagal: '+(err.message||String(err)),'error');}
       finally{button.disabled=false;button.textContent='1. Periksa Data';}
     });
@@ -1045,18 +1162,18 @@
       const button=$('resetBackupButton'),feedback=$('resetPreviewFeedback');
       if(!confirm('Buat backup terbaru seluruh database dan folder arsip sebelum reset?'))return;
       button.disabled=true;button.textContent='Membuat backup...';feedback.textContent='Menyalin spreadsheet dan folder arsip. Mohon jangan tutup halaman.';
-      try{const result=await call('sidaResetLaunchingBackupV4',state.token);feedback.textContent=JSON.stringify(result,null,2);if(!result||!result.success)throw new Error('Backup tidak dinyatakan berhasil.');toast('Backup V4 berhasil diverifikasi.','success');}
+      try{const result=await call('sidaResetLaunchingBackupV4');feedback.textContent=JSON.stringify(result,null,2);if(!result||!result.success)throw new Error('Backup tidak dinyatakan berhasil.');toast('Backup V4 berhasil diverifikasi.','success');}
       catch(err){feedback.textContent='BACKUP GAGAL: '+(err.message||String(err))+'\nReset tidak boleh dijalankan.';toast('Backup gagal. Reset diblokir.','error');}
       finally{button.disabled=false;button.textContent='2. Buat Backup Terbaru';}
     });
     $('resetExecuteButton').addEventListener('click',async()=>{
-      const confirmation=prompt('PERINGATAN: Reset akan mengosongkan 10 sheet operasional dan memindahkan file arsip kategori/staging ke Trash. Ketik persis: RESET SIDAKEP 2026');
-      if(confirmation===null)return;
-      if(confirmation!=='RESET SIDAKEP 2026'){toast('Teks konfirmasi tidak sesuai. Reset dibatalkan.','error');return;}
+      const token=prompt('PERINGATAN: Reset akan mengosongkan 10 sheet operasional dan memindahkan file arsip kategori/staging ke Trash. Ketik persis: RESET SIDAKEP 2026');
+      if(token===null)return;
+      if(token!=='RESET SIDAKEP 2026'){toast('Token tidak sesuai. Reset dibatalkan.','error');return;}
       if(!confirm('Pastikan backup V4 terbaru sudah berhasil. Lanjutkan reset permanen?'))return;
       const button=$('resetExecuteButton'),feedback=$('resetPreviewFeedback');
       button.disabled=true;button.textContent='Mereset...';feedback.textContent='Memvalidasi backup terbaru dan menjalankan reset...';
-      try{const result=await call('sidaResetLaunchingEksekusiV4',state.token,confirmation);feedback.textContent=JSON.stringify(result,null,2);toast('Reset selesai. Periksa laporan hasil.','success');}
+      try{const result=await call('sidaResetLaunchingEksekusiV4',token);feedback.textContent=JSON.stringify(result,null,2);toast('Reset selesai. Periksa laporan hasil.','success');}
       catch(err){feedback.textContent='RESET DIBATALKAN/GAGAL: '+(err.message||String(err));toast('Reset tidak berhasil: '+(err.message||String(err)),'error');}
       finally{button.disabled=false;button.textContent='3. Eksekusi Reset';}
     });
